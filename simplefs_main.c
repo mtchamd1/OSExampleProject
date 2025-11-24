@@ -44,9 +44,9 @@ static int fuse_readdir(const char *path, void *buf, fuse_fill_dir_t filler, off
 		return -ENOENT;
 	}
 
-	filler(buf, ".", NULL, 0, FUSE_FILL_DIR_DEFAULTS);
-	filler(buf, "..", NULL, 0, FUSE_FILL_DIR_DEFAULTS);
-	filler(buf, fi->name, NULL, 0, FUSE_FILL_DIR_DEFAULTS);
+	filler(buf, ".", NULL, 0, FUSE_FILL_DIR_PLUS);
+	filler(buf, "..", NULL, 0, FUSE_FILL_DIR_PLUS);
+	filler(buf, fi->name, NULL, 0, FUSE_FILL_DIR_PLUS);
 
 	return 0;
 
