@@ -1,8 +1,13 @@
 #include "proj5structs.h"
 #include <errno.h>
 
-static simfs_file_t *files[256];
-static simfs_superblock_t sb;
+
+typedef struct img {
+  simfs_superblock_t msb;
+  simfs_file_t files[256];
+  simfs_superblock_t bsb;
+} img_t;
+
 
 static struct simfs_file *find_file(const char *path){
 
@@ -124,6 +129,34 @@ static int fuse_open(const char *path, struct fuse_file_info *fi){
 	return 0;
 }
 
+static int fuse_create(const char *path, mode_t mode, struct fuse_file_info *fi){
+  return NULL;
+}
+
+static int fuse_write(const char *path, const char *buf, size_t size, off_t offset, struct fuse_file_info *fi){
+  struct simfs_file *file = (struct simfs_file *)(uintptr_t)fi->fh;
+
+  if((size_t)offset + size > 1024){
+    return -EFBIG;
+  }
+
+  memcpy(file->data + offset, buf, size);
+  if((size_t)offset + size > file->data_bytes){
+    file->data_bytes = offset + size;
+  } 
+
+  return size;
+}
+
+static int fuse_unlink(const char *path){
+  struct simfs_file *file = find_file(path);
+  if(file == NULL){
+    return -ENOENT;
+  }
+
+  memset(file, 0, sizeof(struct simfs_file));
+  return 0;
+}
 
 // TODO: fill out each of these!
 static struct fuse_operations simfs_operations = {
@@ -132,9 +165,9 @@ static struct fuse_operations simfs_operations = {
   .readdir    = fuse_readdir,
   .read       = fuse_read,
   .open       = fuse_open,
-  .create     = NULL,
-  .write      = NULL,
-  .unlink     = NULL
+  .create     = fuse_create,
+  .write      = fuse_write,
+  .unlink     = fuse_unlink
 };
 
 
