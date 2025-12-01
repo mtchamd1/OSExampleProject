@@ -188,7 +188,8 @@ static struct fuse_operations simfs_operations = {
  * */
 int main(int argc, char* argv[]) {
 
-	files = sb->num_files;
+	img_t *current_img;
+	files = current_img->files;
   // FUSE doesnt care about the filesystem image.
   // hence, knowing that the first argument isnt valid we skip over it.
   return fuse_main(--argc, ++argv, &simfs_operations, NULL);
