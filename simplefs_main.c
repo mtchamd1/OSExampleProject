@@ -1,16 +1,42 @@
 #include "proj5structs.h"
+#include <errno.h>
 
+static simfs_file_t *files[256];
+static simfs_superblock_t sb;
+
+static struct simfs_file *find_file(const char *path){
+
+	const char *filename = path;
+	if(path[0] == '/'){
+		filename = path + 1;
+	}
+
+	for(int i = 0; i < 256; i++){
+		if(strcmp(files[i]->name, filename) == 0){
+			return files[i];
+		}
+	}
+	return NULL;
+}
 
 static void *fuse_init(struct fuse_conn_info *conn, struct fuse_config *cfg){
 
 	(void) conn;
 	(void) cfg;
-	
+
 	return NULL;
 }
 
 
-static int fuse_getattr(const char *path, struct stat *buf, struct simfs_file *fi){
+static int fuse_getattr(const char *path, struct stat *buf, struct fuse_file_info *fi){
+
+	struct simfs_file *file = find_file(path); 
+
+        if (file == NULL){ 
+                return -ENOENT;
+        }
+
+	fi->fh = (uint64_t)(uintptr_t)file;
 
 	(void) fi;
 	int res = 0;
@@ -21,10 +47,10 @@ static int fuse_getattr(const char *path, struct stat *buf, struct simfs_file *f
 		buf->st_nlink = 2;
 	}
 
-	else if(strcmp(path + 1, fi->name) == 0){
+	else if(strcmp(path + 1, file->name) == 0){
 		buf->st_mode = S_IFREG | 0444;
 		buf->st_nlink = 1;
-		buf->st_size = fi->data_bytes;
+		buf->st_size = file->data_bytes;
 	}
 
 	else{
@@ -34,8 +60,9 @@ static int fuse_getattr(const char *path, struct stat *buf, struct simfs_file *f
 	return res;
 }
 
-static int fuse_readdir(const char *path, void *buf, fuse_fill_dir_t filler, off_t offset, struct simfs_file *fi, enum fuse_readdir_flags flags){
+static int fuse_readdir(const char *path, void *buf, fuse_fill_dir_t filler, off_t offset, struct fuse_file_info *fi, enum fuse_readdir_flags flags){
 
+	struct simfs_file *file = (struct simfs_file *)(uintptr_t)fi->fh;
 	(void) offset;
 	(void) fi;
 	(void) flags;
@@ -46,27 +73,29 @@ static int fuse_readdir(const char *path, void *buf, fuse_fill_dir_t filler, off
 
 	filler(buf, ".", NULL, 0, FUSE_FILL_DIR_PLUS);
 	filler(buf, "..", NULL, 0, FUSE_FILL_DIR_PLUS);
-	filler(buf, fi->name, NULL, 0, FUSE_FILL_DIR_PLUS);
+	filler(buf, file->name, NULL, 0, FUSE_FILL_DIR_PLUS);
 
 	return 0;
 
 }
 
-static int fuse_read(const char *path, char *buf, size_t size, off_t offset, struct simfs_filen *fi){
+static int fuse_read(const char *path, char *buf, size_t size, off_t offset, struct fuse_file_info *fi){
 
 	size_t len;
 	(void) fi;
 
-	if(strcmp(path + 1, fi->name) != 0){
+	struct simfs_file *file = (struct simfs_file *)(uintptr_t)fi->fh;
+
+	if(strcmp(path + 1, file->name) != 0){
 		return -ENOENT;
 	}
 
-	len = strlen(fi->name);
-	if(offset < len){
+	len = strlen(file->name);
+	if((size_t)offset < len){
 		if(offset + size > len){
 			size = len - offset;
 		}
-		memcpy(buf, fi->data + offset, size);
+		memcpy(buf, file->data + offset, size);
 	}else{
 		size = 0;
 	}
@@ -74,13 +103,21 @@ static int fuse_read(const char *path, char *buf, size_t size, off_t offset, str
 	return size;
 }
 
-static int fuse_open(const char *path, struct simfs_file *fi){
+static int fuse_open(const char *path, struct fuse_file_info *fi){
 
-	if(strcmp(path + 1, fi->name) != 0){
+	struct simfs_file *file = find_file(path);
+
+	if (file == NULL){
 		return -ENOENT;
 	}
 
-	if(fi->inuse & O_ACCMODE) != O_RDONLY){
+	fi->fh = (uint64_t)(uintptr_t)file;
+
+	if(strcmp(path + 1, file->name) != 0){
+		return -ENOENT;
+	}
+
+	if((fi->flags & O_ACCMODE) != O_RDONLY){
 		return -EACCES;
 	}
 
@@ -118,6 +155,7 @@ static struct fuse_operations simfs_operations = {
  * */
 int main(int argc, char* argv[]) {
 
+	files = sb->num_files;
   // FUSE doesnt care about the filesystem image.
   // hence, knowing that the first argument isnt valid we skip over it.
   return fuse_main(--argc, ++argv, &simfs_operations, NULL);
