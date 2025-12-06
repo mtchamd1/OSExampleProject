@@ -1,6 +1,7 @@
 #include "proj5structs.h"
 #include <errno.h>
-
+#include <sys/mman.h>
+#include <sys/stat.h>
 
 typedef struct img {
   simfs_superblock_t msb;
@@ -8,7 +9,19 @@ typedef struct img {
   simfs_superblock_t bsb;
 } img_t;
 
+img_t *img;
 
+//helper to encode/decode
+void magic_cpy(char *dest, const char *src, size_t size){
+//	char * dest = (char*) dest;
+//	const char *src = (const char *) src;
+
+	for(size_t i = 0; i < size; i++){
+		dest[i] = src[i] ^ img->msb.magic;
+	}
+}
+
+//helper to find specific file
 static struct simfs_file *find_file(const char *path){
 
 	const char *filename = path;
@@ -17,8 +30,8 @@ static struct simfs_file *find_file(const char *path){
 	}
 
 	for(int i = 0; i < 256; i++){
-		if(strcmp(files[i]->name, filename) == 0){
-			return files[i];
+		if(img->files[i].inuse == 1 && strcmp(img->files[i].name, filename) == 0){
+			return &img->files[i];
 		}
 	}
 	return NULL;
@@ -28,20 +41,12 @@ static void *fuse_init(struct fuse_conn_info *conn, struct fuse_config *cfg){
 
 	(void) conn;
 	(void) cfg;
-
-	return NULL;
+	printf("Filesystem mounted.");
+	return img;
 }
 
 
 static int fuse_getattr(const char *path, struct stat *buf, struct fuse_file_info *fi){
-
-	struct simfs_file *file = find_file(path); 
-
-        if (file == NULL){ 
-                return -ENOENT;
-        }
-
-	fi->fh = (uint64_t)(uintptr_t)file;
 
 	(void) fi;
 	int res = 0;
@@ -50,24 +55,27 @@ static int fuse_getattr(const char *path, struct stat *buf, struct fuse_file_inf
 	if(strcmp(path, "/") == 0){
 		buf->st_mode = S_IFDIR | 0755;
 		buf->st_nlink = 2;
+		return res;
 	}
+	
 
-	else if(strcmp(path + 1, file->name) == 0){
-		buf->st_mode = S_IFREG | 0444;
-		buf->st_nlink = 1;
-		buf->st_size = file->data_bytes;
-	}
+	struct simfs_file *file = find_file(path); 
+        if (file == NULL){ 
+                return -ENOENT;
+        }
 
-	else{
-		res = -ENOENT;
-	}
+	buf->st_mode = S_IFREG | 0644;
+	buf->st_nlink = 1;
+	buf->st_size = file->data_bytes;
+	
 
 	return res;
 }
 
 static int fuse_readdir(const char *path, void *buf, fuse_fill_dir_t filler, off_t offset, struct fuse_file_info *fi, enum fuse_readdir_flags flags){
 
-	struct simfs_file *file = (struct simfs_file *)(uintptr_t)fi->fh;
+	if(img == NULL) return -EIO;
+	//struct simfs_file *file = (struct simfs_file *)(uintptr_t)fi->fh;
 	(void) offset;
 	(void) fi;
 	(void) flags;
@@ -78,7 +86,12 @@ static int fuse_readdir(const char *path, void *buf, fuse_fill_dir_t filler, off
 
 	filler(buf, ".", NULL, 0, FUSE_FILL_DIR_PLUS);
 	filler(buf, "..", NULL, 0, FUSE_FILL_DIR_PLUS);
-	filler(buf, file->name, NULL, 0, FUSE_FILL_DIR_PLUS);
+	for(int i = 0; i < 256; i++){
+		if(img->files[i].inuse == 1){
+
+			filler(buf, img->files[i].name, NULL, 0, FUSE_FILL_DIR_PLUS);
+		}
+	}
 
 	return 0;
 
@@ -100,7 +113,7 @@ static int fuse_read(const char *path, char *buf, size_t size, off_t offset, str
 		if(offset + size > len){
 			size = len - offset;
 		}
-		memcpy(buf, file->data + offset, size);
+		magic_cpy(buf, file->data + offset, size);
 	}else{
 		size = 0;
 	}
@@ -111,12 +124,12 @@ static int fuse_read(const char *path, char *buf, size_t size, off_t offset, str
 static int fuse_open(const char *path, struct fuse_file_info *fi){
 
 	struct simfs_file *file = find_file(path);
+	fi->fh = (uint64_t)(uintptr_t)file;
 
-	if (file == NULL){
+	/*if (file == NULL){
 		return -ENOENT;
 	}
 
-	fi->fh = (uint64_t)(uintptr_t)file;
 
 	if(strcmp(path + 1, file->name) != 0){
 		return -ENOENT;
@@ -124,12 +137,12 @@ static int fuse_open(const char *path, struct fuse_file_info *fi){
 
 	if((fi->flags & O_ACCMODE) != O_RDONLY){
 		return -EACCES;
-	}
+	}*/
 
 	return 0;
 }
 
-static int fuse_create(const char *path, mode_t mode, struct fuse_file_info *fi){
+/*static int fuse_create(const char *path, mode_t mode, struct fuse_file_info *fi){
   return NULL;
 }
 
@@ -157,7 +170,7 @@ static int fuse_unlink(const char *path){
   memset(file, 0, sizeof(struct simfs_file));
   return 0;
 }
-
+*/
 // TODO: fill out each of these!
 static struct fuse_operations simfs_operations = {
   .init       = fuse_init,
@@ -165,9 +178,9 @@ static struct fuse_operations simfs_operations = {
   .readdir    = fuse_readdir,
   .read       = fuse_read,
   .open       = fuse_open,
-  .create     = fuse_create,
-  .write      = fuse_write,
-  .unlink     = fuse_unlink
+  .create     = NULL, //fuse_create,
+  .write      = NULL, //fuse_write,
+  .unlink     = NULL //fuse_unlink
 };
 
 
@@ -187,10 +200,21 @@ static struct fuse_operations simfs_operations = {
  *    - <mount_point> is a directory on your machine.
  * */
 int main(int argc, char* argv[]) {
+	
+	int fd;
+	fd = open(argv[1], O_RDWR);
+	struct stat statbuf;
+	fstat(fd, &statbuf);
 
-	img_t *current_img;
-	files = current_img->files;
+	img = (img_t*)mmap(NULL, statbuf.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if(img == MAP_FAILED){
+		perror("mmap didn't work");
+		return 1;
+	}
+
+	img->bsb = img->msb;
   // FUSE doesnt care about the filesystem image.
   // hence, knowing that the first argument isnt valid we skip over it.
   return fuse_main(--argc, ++argv, &simfs_operations, NULL);
 }
+
