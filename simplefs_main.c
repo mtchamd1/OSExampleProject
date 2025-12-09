@@ -47,25 +47,25 @@ void update_time(const char *path){
         struct tm *t = localtime(&now);
 
         //variables to populate the date
-        uint16_t year = t->tm_year + 1900;
-        uint8_t month = t->tm_mon + 1;
-        uint8_t day = t->tm_mday;
+        uint16_t year = htons(t->tm_year + 1900);
+        uint16_t month = htons(t->tm_mon + 1);
+        uint16_t day = htons(t->tm_mday);
 
-        year = htons(year);
+     /*   year = htons(year);
         month = htons(month);
         day = htons(day);
-
+*/
 	//update file
 	file->date_created[0] = year;
-        file->date_created[2] = month;
-        file->date_created[3] = day;
+        file->date_created[1] = month;
+        file->date_created[2] = day;
 
 }
 static void *fuse_init(struct fuse_conn_info *conn, struct fuse_config *cfg){
 
 	(void) conn;
 	(void) cfg;
-	printf("Filesystem unmounted.\n");
+	printf("Filesystem mounted.\n");
 	return img;
 }
 
@@ -88,11 +88,12 @@ static int fuse_getattr(const char *path, struct stat *buf, struct fuse_file_inf
                 return -ENOENT;
         }
 
+	printf("DEBUG: Year=%d, Mon=%d, Day=%d\n", file->date_created[0], file->date_created[1], file->date_created[2]);
 	//get time values
 	struct tm t = {0};
 	t.tm_year = ntohs(file->date_created[0] - 1900);
-	t.tm_mon = ntohs(file->date_created[2] - 1);
-	t.tm_mday = ntohs(file->date_created[3]);
+	t.tm_mon = ntohs(file->date_created[1] - 1);
+	t.tm_mday = ntohs(file->date_created[2]);
 
 	time_t time = mktime(&t);
 
@@ -244,13 +245,13 @@ static int fuse_write(const char *path, const char *buf, size_t size, off_t offs
 	if(fi->flags == O_APPEND){
 
 	  	//check size
-  		if((size_t)offset + size > 1024){
+  		if(offset + size > 1024){
     			return -EFBIG;
   		}
 
 		//update
 		magic_cpy(file->data + offset, buf, size);
-  		if((size_t)offset + size > file->data_bytes){
+  		if(offset + size > file->data_bytes){
     			file->data_bytes = offset + size;
   		}
 
