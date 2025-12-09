@@ -142,8 +142,36 @@ static int fuse_open(const char *path, struct fuse_file_info *fi){
 	return 0;
 }
 
-/*static int fuse_create(const char *path, mode_t mode, struct fuse_file_info *fi){
-  return NULL;
+static int fuse_create(const char *path, mode_t mode, struct fuse_file_info *fi){
+
+	//index of free space for file
+	int fidx = -1;
+	//check if file exists
+	struct simfs_file *file = find_file(path);
+	if(file == NULL){
+		for(int i = 0; i < 256; i++){
+			if(img->files[i].inuse == 0){
+				fidx = i;
+				break;
+			}
+		}
+
+		if(fidx == -1){
+			return -ENOSPC;
+		}
+
+		file = &img->files[fidx];
+		
+		//metadata
+		memset(file, 0, sizeof(struct simfs_file));
+		magic_cpy(file->name, path+1, (size_t)24);
+		file->inuse = 1;
+		file->data_bytes = 0;
+		file->uid = getuid();
+		file->gid = getgid();
+		
+
+	return NULL;
 }
 
 static int fuse_write(const char *path, const char *buf, size_t size, off_t offset, struct fuse_file_info *fi){
@@ -153,10 +181,10 @@ static int fuse_write(const char *path, const char *buf, size_t size, off_t offs
     return -EFBIG;
   }
 
-  memcpy(file->data + offset, buf, size);
+  magic_cpy(file->data + offset, buf, size);
   if((size_t)offset + size > file->data_bytes){
     file->data_bytes = offset + size;
-  } 
+  }
 
   return size;
 }
@@ -170,7 +198,7 @@ static int fuse_unlink(const char *path){
   memset(file, 0, sizeof(struct simfs_file));
   return 0;
 }
-*/
+
 // TODO: fill out each of these!
 static struct fuse_operations simfs_operations = {
   .init       = fuse_init,
