@@ -37,11 +37,35 @@ static struct simfs_file *find_file(const char *path){
 	return NULL;
 }
 
+//helper to update time
+void update_time(const char *path){
+
+	struct simfs_file *file = find_file(path);
+
+	//get time
+        time_t now = time(NULL);
+        struct tm *t = localtime(&now);
+
+        //variables to populate the date
+        uint16_t year = t->tm_year + 1900;
+        uint8_t month = t->tm_mon + 1;
+        uint8_t day = t->tm_mday;
+
+        year = htons(year);
+        month = htons(month);
+        day = htons(day);
+
+	//update file
+	file->date_created[0] = year;
+        file->date_created[2] = month;
+        file->date_created[3] = day;
+
+}
 static void *fuse_init(struct fuse_conn_info *conn, struct fuse_config *cfg){
 
 	(void) conn;
 	(void) cfg;
-	printf("Filesystem mounted.");
+	printf("Filesystem unmounted.\n");
 	return img;
 }
 
@@ -57,17 +81,28 @@ static int fuse_getattr(const char *path, struct stat *buf, struct fuse_file_inf
 		buf->st_nlink = 2;
 		return res;
 	}
-	
 
-	struct simfs_file *file = find_file(path); 
+
+	struct simfs_file *file = find_file(path);
         if (file == NULL){ 
                 return -ENOENT;
         }
 
+	//get time values
+	struct tm t = {0};
+	t.tm_year = ntohs(file->date_created[0] - 1900);
+	t.tm_mon = ntohs(file->date_created[2] - 1);
+	t.tm_mday = ntohs(file->date_created[3]);
+
+	time_t time = mktime(&t);
+
 	buf->st_mode = S_IFREG | 0644;
 	buf->st_nlink = 1;
 	buf->st_size = file->data_bytes;
-	
+	buf->st_mtime = time;
+	buf->st_atime = time;
+	buf->st_ctime = time;
+
 
 	return res;
 }
@@ -75,7 +110,6 @@ static int fuse_getattr(const char *path, struct stat *buf, struct fuse_file_inf
 static int fuse_readdir(const char *path, void *buf, fuse_fill_dir_t filler, off_t offset, struct fuse_file_info *fi, enum fuse_readdir_flags flags){
 
 	if(img == NULL) return -EIO;
-	//struct simfs_file *file = (struct simfs_file *)(uintptr_t)fi->fh;
 	(void) offset;
 	(void) fi;
 	(void) flags;
@@ -144,8 +178,27 @@ static int fuse_open(const char *path, struct fuse_file_info *fi){
 
 static int fuse_create(const char *path, mode_t mode, struct fuse_file_info *fi){
 
+	(void) mode;
+
+	//length of filename
+	size_t length = 24;
+
 	//index of free space for file
 	int fidx = -1;
+
+	/*//get time
+	time_t now = time(NULL);
+	struct tm *t = localtime(&now);
+
+	//variables to populate the date
+        uint16_t year = t->tm_year + 1900;
+        uint8_t month = t->tm_mon + 1;
+        uint8_t day = t->tm_mday;
+
+	year = htons(year);
+	month = htons(month);
+	day = htons(day);
+*/
 	//check if file exists
 	struct simfs_file *file = find_file(path);
 	if(file == NULL){
@@ -161,42 +214,74 @@ static int fuse_create(const char *path, mode_t mode, struct fuse_file_info *fi)
 		}
 
 		file = &img->files[fidx];
-		
+
 		//metadata
 		memset(file, 0, sizeof(struct simfs_file));
-		magic_cpy(file->name, path+1, (size_t)24);
+		magic_cpy(file->name, path+1, length);
 		file->inuse = 1;
 		file->data_bytes = 0;
 		file->uid = getuid();
 		file->gid = getgid();
-		
+		update_time(path);
+/*		file->date_created[0] = year;
+		file->date_created[2] = month;
+		file->date_created[3] = day;
+*/
+		fi->fh = (uint64_t)(uintptr_t)file;
+		return 0;
+	}
 
-	return NULL;
+	return -ENOSPC;
 }
 
+
 static int fuse_write(const char *path, const char *buf, size_t size, off_t offset, struct fuse_file_info *fi){
-  struct simfs_file *file = (struct simfs_file *)(uintptr_t)fi->fh;
 
-  if((size_t)offset + size > 1024){
-    return -EFBIG;
-  }
 
-  magic_cpy(file->data + offset, buf, size);
-  if((size_t)offset + size > file->data_bytes){
-    file->data_bytes = offset + size;
-  }
+	struct simfs_file *file = (struct simfs_file *)(uintptr_t)fi->fh;
 
-  return size;
+
+	if(fi->flags == O_APPEND){
+
+	  	//check size
+  		if((size_t)offset + size > 1024){
+    			return -EFBIG;
+  		}
+
+		//update
+		magic_cpy(file->data + offset, buf, size);
+  		if((size_t)offset + size > file->data_bytes){
+    			file->data_bytes = offset + size;
+  		}
+
+
+	} else{
+
+		//overwrite
+		if(size > 1024){
+			return -EFBIG;
+		}
+
+		magic_cpy(file->data, buf, size);
+
+		//update size
+                file->data_bytes = size;
+	}
+
+	update_time(path);
+  	return size;
 }
 
 static int fuse_unlink(const char *path){
-  struct simfs_file *file = find_file(path);
-  if(file == NULL){
-    return -ENOENT;
-  }
 
-  memset(file, 0, sizeof(struct simfs_file));
-  return 0;
+	struct simfs_file *file = find_file(path);
+  	if(file == NULL){
+    		return -ENOENT;
+  	}
+
+	//set everything to 0
+  	memset(file, 0, sizeof(struct simfs_file));
+  	return 0;
 }
 
 // TODO: fill out each of these!
@@ -206,9 +291,9 @@ static struct fuse_operations simfs_operations = {
   .readdir    = fuse_readdir,
   .read       = fuse_read,
   .open       = fuse_open,
-  .create     = NULL, //fuse_create,
-  .write      = NULL, //fuse_write,
-  .unlink     = NULL //fuse_unlink
+  .create     = fuse_create,
+  .write      = fuse_write,
+  .unlink     = fuse_unlink
 };
 
 
@@ -240,6 +325,7 @@ int main(int argc, char* argv[]) {
 		return 1;
 	}
 
+//	img->msb.signature = "single-level-fs";
 	img->bsb = img->msb;
   // FUSE doesnt care about the filesystem image.
   // hence, knowing that the first argument isnt valid we skip over it.

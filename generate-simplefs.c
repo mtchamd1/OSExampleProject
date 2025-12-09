@@ -1,7 +1,7 @@
 #include "proj5structs.h"
 
 // simple flag for easy changing on generation
-#define USE_TESTING_VALUES 1
+#define USE_TESTING_VALUES 0
 
 int main() {
   srand(time(NULL));
